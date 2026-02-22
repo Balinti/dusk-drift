@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Dusk Drift - Free HTML5 Game</title>
+  <meta name="description" content="Play Dusk Drift - Swipe to slide colored tiles into matching lanes while multiplying shadows create barriers.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#1a0a2e">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Dusk Drift - Free HTML5 Game">
+  <meta property="og:description" content="Play Dusk Drift - Swipe to slide colored tiles into matching lanes while multiplying shadows create barriers.">
+  <meta property="og:url" content="https://balinti.github.io/dusk-drift/">
+  <meta property="og:image" content="https://balinti.github.io/dusk-drift/og.png">
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4099346100621490" crossorigin="anonymous"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: linear-gradient(160deg, #0d0618 0%, #1a0a2e 40%, #2d1b4e 70%, #1a0a2e 100%);
+      display: flex; flex-direction: column; align-items: center;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: #e0d0ff;
+      overflow-x: hidden;
+    }
+    #frame {
+      position: relative;
+      width: 100%;
+      max-width: 420px;
+      max-height: 750px;
+      height: 100vh;
+      flex-shrink: 0;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: pointer;
+    }
+    #share-btn {
+      display: none;
+      margin: 10px auto;
+      padding: 10px 28px;
+      background: linear-gradient(135deg, #7b2fff, #c44dff);
+      color: #fff;
+      border: none;
+      border-radius: 24px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      letter-spacing: 0.5px;
+      box-shadow: 0 4px 20px rgba(123,47,255,0.5);
+      transition: transform 0.1s, box-shadow 0.1s;
+    }
+    #share-btn:active { transform: scale(0.96); box-shadow: 0 2px 10px rgba(123,47,255,0.4); }
+    #seo-section {
+      max-width: 420px;
+      width: 100%;
+      padding: 24px 20px 40px;
+      color: #b090d0;
+    }
+    #seo-section h1 { font-size: 22px; color: #d0a0ff; margin-bottom: 10px; }
+    #seo-section p { font-size: 14px; line-height: 1.65; margin-bottom: 12px; }
+    #seo-section ul { padding-left: 18px; font-size: 13px; line-height: 1.8; }
+    #seo-section li { margin-bottom: 4px; }
+    #seo-section h2 { font-size: 16px; color: #c080ff; margin: 16px 0 8px; }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="c"></canvas>
+  </div>
+  <button id="share-btn">Share Score</button>
+  <section id="seo-section" aria-label="Game Info">
+    <h1>Dusk Drift: Shadow Split</h1>
+    <p>Dusk Drift is a free hyper-casual HTML5 game where you control a glowing Lantern across three twilight rails. Colored Light Shards stream down from the horizon — tap to cycle your Lantern color and match them before shadows consume the lanes.</p>
+    <h2>How to Play</h2>
+    <ul>
+      <li>Tap / click (or press <strong>Space</strong> / <strong>Enter</strong>) to cycle your Lantern color: Red → Blue → Yellow → Red.</li>
+      <li>Match the incoming shard color when it reaches the Lantern to score and clear shadows.</li>
+      <li>A mismatch plants a Shadow Seed — shadows grow and spread to neighboring lanes.</li>
+      <li>If all three lanes are choked by shadows, the game is over.</li>
+      <li>Build combos with consecutive matches for higher scores!</li>
+    </ul>
+    <h2>Tips</h2>
+    <ul>
+      <li>Watch for <strong>Prism Shards</strong> (rainbow glow) — they match any color but don't build combos.</li>
+      <li>Rush waves speed up after ~25 seconds; stay focused!</li>
+      <li>Double drops start around 10 seconds — prioritize the lane closest to being choked.</li>
+      <li>A match sweeps light up the entire lane, shrinking shadows in one burst.</li>
+      <li>Beat your high score and share it with friends using the Share button.</li>
+    </ul>
+  </section>
+  <script>
+  (function(){
+    'use strict';
+
+    // --- QUERY PARAMS ---
+    const params = new URLSearchParams(location.search);
+    const challengeScore = parseInt(params.get('challenge')) || 0;
+
+    // --- CANVAS SETUP ---
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const frame = document.getElementById('frame');
+    const shareBtn = document.getElementById('share-btn');
+
+    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    let W, H;
+
+    function resize() {
+      const rect = frame.getBoundingClientRect();
+      W = rect.width;
+      H = rect.height;
+      canvas.width = Math.round(W * DPR);
+      canvas.height = Math.round(H * DPR);
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    // --- CONSTANTS ---
+    const COLORS = {
+      R: { h: 0,   s: 90, l: 55 },
+      B: { h: 210, s: 90, l: 55 },
+      Y: { h: 48,  s: 95, l: 55 },
+    };
+    const COLOR_KEYS = ['R','B','Y'];
+    const LANE_COUNT = 3;
+    const LS_KEY = 'ddss_high';
+
+    // Perspective rail constants (fractions of H/W)
+    const VANISH_Y_FRAC = 0.22;
+    const RAIL_BOTTOM_FRAC = 0.80;
+    const RAIL_LEFT_FRAC  = 0.08;
+    const RAIL_RIGHT_FRAC = 0.92;
+    const VANISH_X_FRAC   = 0.50;
+
+    // Lantern
+    const LANTERN_Y_FRAC = 0.82;
+    const LANTERN_R = 18;
+
+    // Shard base sizes
+    const SHARD_R_TOP = 6;
+    const SHARD_R_BOT = 22;
+
+    // Shadow visual
+    const SHADOW_MAX = 6; // steps before choke
+
+    // --- STATE ---
+    let state = 'start'; // start | playing | gameover
+    let score = 0;
+    let combo = 0;
+    let highScore = parseInt(localStorage.getItem(LS_KEY)) || 0;
+    let lanternColor = 0; // index into COLOR_KEYS
+    let shards = [];
+    let particles = [];
+    let shadows = [0, 0, 0]; // 0..SHADOW_MAX per lane
+    let elapsed = 0; // seconds
+    let hueCycle = 0;
+    let shakeTime = 0;
+    let shakeAmt = 0;
+    let lightSweeps = []; // { lane, progress 0..1, color }
+    let diffSpeed = 1;
+    let spawnTimer = 0;
+    let spawnInterval = 1.4;
+    let lastFrameTime = 0;
+    let gameOverAnimT = 0;
+    let laneChokeAnim = [0,0,0]; // pulse 0..1 for danger
+    let comboFlash = 0;
+    let bgHue = 270;
+
+    // --- GEOMETRY HELPERS ---
+    function laneX(lane, y) {
+      // lane 0..2, y in canvas coords
+      const vy = H * VANISH_Y_FRAC;
+      const by = H * RAIL_BOTTOM_FRAC;
+      const vx = W * VANISH_X_FRAC;
+      const lx = W * RAIL_LEFT_FRAC;
+      const rx = W * RAIL_RIGHT_FRAC;
+      const t = (y - vy) / (by - vy); // 0 at top, 1 at bottom
+      const totalW = (rx - lx) * t;
+      const startX = vx - totalW / 2;
+      const laneW = totalW / LANE_COUNT;
+      return startX + laneW * (lane + 0.5);
+    }
+
+    function laneEdgeX(edge, y) {
+      // edge 0..3
+      const vy = H * VANISH_Y_FRAC;
+      const by = H * RAIL_BOTTOM_FRAC;
+      const vx = W * VANISH_X_FRAC;
+      const lx = W * RAIL_LEFT_FRAC;
+      const rx = W * RAIL_RIGHT_FRAC;
+      const t = (y - vy) / (by - vy);
+      const totalW = (rx - lx) * t;
+      const startX = vx - totalW / 2;
+      const laneW = totalW / LANE_COUNT;
+      return startX + laneW * edge;
+    }
+
+    function shardRadius(y) {
+      const vy = H * VANISH_Y_FRAC;
+      const by = H * RAIL_BOTTOM_FRAC;
+      const t = Math.max(0, Math.min(1, (y - vy) / (by - vy)));
+      return SHARD_R_TOP + (SHARD_R_BOT - SHARD_R_TOP) * t;
+    }
+
+    function lanternY() { return H * LANTERN_Y_FRAC; }
+    function vanishY()  { return H * VANISH_Y_FRAC; }
+    function railBottomY() { return H * RAIL_BOTTOM_FRAC; }
+
+    function hsl(h, s, l, a) {
+      if (a !== undefined) return `hsla(${h},${s}%,${l}%,${a})`;
+      return `hsl(${h},${s}%,${l}%)`;
+    }
+
+    function colorStr(key, lightness, alpha) {
+      const c = COLORS[key];
+      return hsl(c.h, c.s, lightness !== undefined ? lightness : c.l, alpha);
+    }
+
+    // --- PARTICLES ---
+    function spawnMatchBurst(x, y, colorKey, count) {
+      const c = COLORS[colorKey];
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 60 + Math.random() * 140;
+        const size = 2 + Math.random() * 4;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1, decay: 0.6 + Math.random() * 0.8,
+          size,
+          hue: c.h + (Math.random() - 0.5) * 30,
+          sat: 80 + Math.random() * 20,
+          lit: 55 + Math.random() * 30,
+          type: 'spark'
+        });
+      }
+    }
+
+    function spawnShadowPuff(x, y) {
+      for (let i = 0; i < 14; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 20 + Math.random() * 60;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 30,
+          life: 1, decay: 1.2 + Math.random() * 0.6,
+          size: 4 + Math.random() * 6,
+          hue: 270 + Math.random() * 40,
+          sat: 60, lit: 20,
+          type: 'puff'
+        });
+      }
+    }
+
+    function updateParticles(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 120 * dt; // gravity for sparks
+        p.life -= p.decay * dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    function drawParticles() {
+      for (const p of particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        if (p.type === 'spark') {
+          ctx.shadowColor = hsl(p.hue, p.sat, p.lit);
+          ctx.shadowBlur = 8;
+          ctx.fillStyle = hsl(p.hue, p.sat, p.lit);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = hsl(p.hue, p.sat, p.lit, p.life * 0.6);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // --- SHARDS ---
+    function randomColorKey() {
+      return COLOR_KEYS[Math.floor(Math.random() * 3)];
+    }
+
+    function spawnShard(lane, isPrism) {
+      const colorKey = isPrism ? 'P' : randomColorKey();
+      shards.push({
+        lane,
+        y: vanishY() + 2,
+        colorKey,
+        isPrism,
+        active: true,
+        hitAnim: 0,
+      });
+    }
+
+    function spawnWave() {
+      // pick random lane
+      const lane = Math.floor(Math.random() * LANE_COUNT);
+      const isPrism = elapsed > 45 && Math.random() < 0.08;
+      spawnShard(lane, isPrism);
+
+      // double drops after 10s
+      if (elapsed > 10 && Math.random() < 0.45) {
+        const lane2 = (lane + 1 + Math.floor(Math.random() * 2)) % LANE_COUNT;
+        spawnShard(lane2, false);
+      }
+    }
+
+    function updateShards(dt) {
+      const vy = vanishY();
+      const by = railBottomY();
+      const ly = lanternY();
+      const totalRange = by - vy;
+
+      for (let i = shards.length - 1; i >= 0; i--) {
+        const s = shards[i];
+        if (!s.active) { shards.splice(i, 1); continue; }
+
+        // speed: base + difficulty
+        const speed = totalRange * (0.28 + diffSpeed * 0.08);
+        s.y += speed * dt;
+
+        if (s.y >= ly - 5) {
+          // check match
+          const currentKey = COLOR_KEYS[lanternColor];
+          const match = s.isPrism || (s.colorKey === currentKey);
+
+          const sx = laneX(s.lane, ly);
+          if (match) {
+            const pts = s.isPrism ? 5 : (10 * (1 + Math.floor(combo / 3)));
+            score += pts;
+            if (!s.isPrism) combo++;
+            else combo = Math.max(0, combo - 1);
+
+            if (score > highScore) { highScore = score; localStorage.setItem(LS_KEY, highScore); }
+
+            // reduce shadow
+            shadows[s.lane] = Math.max(0, shadows[s.lane] - 2);
+
+            // light sweep
+            lightSweeps.push({ lane: s.lane, progress: 0, colorKey: s.isPrism ? 'Y' : s.colorKey });
+
+            // particles
+            spawnMatchBurst(sx, ly, s.isPrism ? 'Y' : s.colorKey, 26 + Math.floor(Math.random() * 20));
+
+            // small shake on combo milestone
+            if (combo > 0 && combo % 5 === 0) shake(2.5, 0.15);
+
+            comboFlash = 1;
+          } else {
+            // mismatch - shadow seed
+            shadows[s.lane] = Math.min(SHADOW_MAX, shadows[s.lane] + 1);
+            combo = 0;
+            spawnShadowPuff(sx, ly);
+            shake(1.5, 0.12);
+          }
+
+          s.active = false;
+        }
+
+        if (s.y > by + 50) s.active = false;
+      }
+    }
+
+    // --- SHADOWS ---
+    let shadowSpreadTimer = 0;
+
+    function updateShadows(dt) {
+      shadowSpreadTimer += dt;
+      // spread interval: every 3.5s, long shadow spreads slightly
+      if (shadowSpreadTimer > 3.5) {
+        shadowSpreadTimer = 0;
+        for (let l = 0; l < LANE_COUNT; l++) {
+          if (shadows[l] >= 4) {
+            // spread small shadow to neighbor
+            const neighbors = [];
+            if (l > 0) neighbors.push(l - 1);
+            if (l < LANE_COUNT - 1) neighbors.push(l + 1);
+            for (const n of neighbors) {
+              if (shadows[n] < SHADOW_MAX) {
+                shadows[n] = Math.min(SHADOW_MAX, shadows[n] + 0.5);
+              }
+            }
+          }
+        }
+      }
+
+      // update danger pulse
+      for (let l = 0; l < LANE_COUNT; l++) {
+        if (shadows[l] >= SHADOW_MAX - 1) {
+          laneChokeAnim[l] = (laneChokeAnim[l] + dt * 4) % (Math.PI * 2);
+        } else {
+          laneChokeAnim[l] = 0;
+        }
+      }
+
+      // check game over
+      const allChoked = shadows.every(s => s >= SHADOW_MAX);
+      if (allChoked) {
+        endGame();
+      }
+    }
+
+    // --- LIGHT SWEEPS ---
+    function updateSweeps(dt) {
+      for (let i = lightSweeps.length - 1; i >= 0; i--) {
+        const sw = lightSweeps[i];
+        sw.progress += dt * 2.2;
+        if (sw.progress >= 1) lightSweeps.splice(i, 1);
+      }
+    }
+
+    function drawSweeps() {
+      const vy = vanishY();
+      const ly = lanternY();
+      for (const sw of lightSweeps) {
+        const t = sw.progress;
+        const sweepY = ly - (ly - vy) * t;
+        const c = sw.colorKey === 'P' ? {h:50,s:90,l:65} : COLORS[sw.colorKey];
+        for (let laneOff = -1; laneOff <= 1; laneOff++) {
+          // draw a fading band moving upward
+          const x = laneX(sw.lane, sweepY);
+          const r = shardRadius(sweepY);
+          ctx.save();
+          ctx.globalAlpha = (1 - t) * 0.5;
+          const grad = ctx.createRadialGradient(x, sweepY, 0, x, sweepY, r * 2.5);
+          grad.addColorStop(0, hsl(c.h, c.s, c.l + 20));
+          grad.addColorStop(1, hsl(c.h, c.s, c.l, 0));
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, sweepY, r * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    // --- SHAKE ---
+    function shake(amount, duration) {
+      shakeAmt = Math.max(shakeAmt, amount);
+      shakeTime = Math.max(shakeTime, duration);
+    }
+
+    let shakeOffX = 0, shakeOffY = 0;
+
+    function updateShake(dt) {
+      if (shakeTime > 0) {
+        shakeTime -= dt;
+        shakeOffX = (Math.random() - 0.5) * shakeAmt * 2;
+        shakeOffY = (Math.random() - 0.5) * shakeAmt * 2;
+        if (shakeTime <= 0) { shakeOffX = 0; shakeOffY = 0; shakeAmt = 0; }
+      }
+    }
+
+    // --- DRAW RAIL ---
+    function drawRail() {
+      const vy = vanishY();
+      const by = railBottomY();
+      const lx0 = laneEdgeX(0, by);
+      const lx3 = laneEdgeX(3, by);
+      const vx = W * VANISH_X_FRAC;
+
+      // Rail background gradient
+      const grad = ctx.createLinearGradient(0, vy, 0, by);
+      grad.addColorStop(0, hsl(bgHue, 40, 8, 0.3));
+      grad.addColorStop(1, hsl(bgHue, 30, 12, 0.7));
+      ctx.beginPath();
+      ctx.moveTo(vx, vy);
+      ctx.lineTo(lx3, by);
+      ctx.lineTo(lx0, by);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Lane separator lines
+      for (let e = 0; e <= LANE_COUNT; e++) {
+        const bxe = laneEdgeX(e, by);
+        ctx.beginPath();
+        ctx.moveTo(vx, vy);
+        ctx.lineTo(bxe, by);
+        ctx.strokeStyle = hsl(bgHue, 50, 45, 0.25);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // Horizon line
+      ctx.beginPath();
+      ctx.moveTo(laneEdgeX(0, vy + 2));
+      ctx.moveTo(0, vy);
+      ctx.lineTo(W, vy);
+      ctx.strokeStyle = hsl(bgHue, 60, 60, 0.15);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // --- DRAW SHADOWS ---
+    function drawShadows() {
+      const vy = vanishY();
+      const by = railBottomY();
+      const ly = lanternY();
+
+      for (let l = 0; l < LANE_COUNT; l++) {
+        const shadowFrac = shadows[l] / SHADOW_MAX;
+        if (shadowFrac <= 0) continue;
+
+        // shadow band fills from bottom upward
+        const shadowH = (ly - vy) * shadowFrac;
+        const shadowTopY = ly - shadowH;
+        const bandBotY = ly;
+
+        // draw trapezoid shadow band
+        const steps = 16;
+        for (let s = 0; s < steps; s++) {
+          const t0 = s / steps;
+          const t1 = (s + 1) / steps;
+          const y0 = shadowTopY + (bandBotY - shadowTopY) * t0;
+          const y1 = shadowTopY + (bandBotY - shadowTopY) * t1;
+          const x0L = laneEdgeX(l, y0);
+          const x0R = laneEdgeX(l + 1, y0);
+          const x1L = laneEdgeX(l, y1);
+          const x1R = laneEdgeX(l + 1, y1);
+          const alpha = 0.18 + shadowFrac * 0.45 * (t1);
+          ctx.fillStyle = hsl(270, 60, 10, alpha);
+          ctx.beginPath();
+          ctx.moveTo(x0L, y0); ctx.lineTo(x0R, y0);
+          ctx.lineTo(x1R, y1); ctx.lineTo(x1L, y1);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Purple rim at shadow top
+        const rimPulse = shadows[l] >= SHADOW_MAX - 1 ? 0.5 + 0.5 * Math.sin(laneChokeAnim[l]) : 1;
+        const rimX0 = laneEdgeX(l, shadowTopY);
+        const rimX1 = laneEdgeX(l + 1, shadowTopY);
+        ctx.beginPath();
+        ctx.moveTo(rimX0, shadowTopY);
+        ctx.lineTo(rimX1, shadowTopY);
+        ctx.strokeStyle = hsl(290, 80, 55, 0.5 * rimPulse + 0.3);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Danger pulse overlay
+        if (shadows[l] >= SHADOW_MAX - 1) {
+          const pulse = 0.5 + 0.5 * Math.sin(laneChokeAnim[l]);
+          const x0L2 = laneEdgeX(l, vy);
+          const x0R2 = laneEdgeX(l + 1, vy);
+          const x1L2 = laneEdgeX(l, by);
+          const x1R2 = laneEdgeX(l + 1, by);
+          ctx.save();
+          ctx.globalAlpha = pulse * 0.18;
+          ctx.fillStyle = hsl(310, 80, 50);
+          ctx.beginPath();
+          ctx.moveTo(x0L2, vy); ctx.lineTo(x0R2, vy);
+          ctx.lineTo(x1R2, by); ctx.lineTo(x1L2, by);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    // --- DRAW SHARDS ---
+    function drawShards() {
+      for (const s of shards) {
+        if (!s.active) continue;
+        const x = laneX(s.lane, s.y);
+        const r = shardRadius(s.y);
+
+        if (s.isPrism) {
+          // rainbow prism shard
+          const hue = (hueCycle * 100 + s.y * 0.5) % 360;
+          const grad = ctx.createRadialGradient(x, s.y, 0, x, s.y, r);
+          grad.addColorStop(0, hsl(hue, 90, 85));
+          grad.addColorStop(0.6, hsl((hue + 60) % 360, 80, 60));
+          grad.addColorStop(1, hsl((hue + 120) % 360, 70, 40, 0));
+          ctx.save();
+          ctx.shadowColor = hsl(hue, 90, 70);
+          ctx.shadowBlur = 16;
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, s.y, r, 0, Math.PI * 2);
+          ctx.fill();
+          // star outline
+          ctx.strokeStyle = hsl(hue, 90, 85, 0.8);
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          const c = COLORS[s.colorKey];
+          const grad = ctx.createRadialGradient(x - r*0.25, s.y - r*0.25, 0, x, s.y, r);
+          grad.addColorStop(0, hsl(c.h, c.s, Math.min(95, c.l + 30)));
+          grad.addColorStop(0.5, hsl(c.h, c.s, c.l));
+          grad.addColorStop(1, hsl(c.h, c.s, c.l - 15, 0.2));
+          ctx.save();
+          ctx.shadowColor = hsl(c.h, c.s, c.l);
+          ctx.shadowBlur = 18;
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, s.y, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    // --- DRAW LANTERN ---
+    function drawLantern() {
+      const ly = lanternY();
+      const cx = W / 2;
+      const c = COLORS[COLOR_KEYS[lanternColor]];
+      const pulse = 1 + 0.06 * Math.sin(Date.now() * 0.004);
+      const r = LANTERN_R * pulse;
+
+      // Glow aura
+      const aura = ctx.createRadialGradient(cx, ly, 0, cx, ly, r * 3.5);
+      aura.addColorStop(0, hsl(c.h, c.s, c.l, 0.3));
+      aura.addColorStop(1, hsl(c.h, c.s, c.l, 0));
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(cx, ly, r * 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main lantern
+      ctx.save();
+      ctx.shadowColor = hsl(c.h, c.s, c.l);
+      ctx.shadowBlur = 28;
+      const grad = ctx.createRadialGradient(cx - r*0.3, ly - r*0.3, 0, cx, ly, r);
+      grad.addColorStop(0, hsl(c.h, c.s, Math.min(95, c.l + 35)));
+      grad.addColorStop(0.6, hsl(c.h, c.s, c.l));
+      grad.addColorStop(1, hsl(c.h, c.s, c.l - 20));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, ly, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Ring indicator
+      ctx.beginPath();
+      ctx.arc(cx, ly, r + 5, 0, Math.PI * 2);
+      ctx.strokeStyle = hsl(c.h, c.s, c.l, 0.6);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Color dots showing cycle
+      for (let i = 0; i < 3; i++) {
+        const ci = COLORS[COLOR_KEYS[i]];
+        const angle = -Math.PI/2 + (i * Math.PI * 2 / 3);
+        const dotX = cx + Math.cos(angle) * (r + 14);
+        const dotY = ly + Math.sin(angle) * (r + 14);
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, i === lanternColor ? 5 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = hsl(ci.h, ci.s, ci.l, i === lanternColor ? 1 : 0.4);
+        ctx.fill();
+      }
+    }
+
+    // --- DRAW HUD ---
+    function drawHUD() {
+      // Score
+      ctx.save();
+      ctx.font = `bold ${Math.round(W * 0.065)}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = hsl(bgHue, 30, 92);
+      ctx.shadowColor = hsl(bgHue, 50, 70);
+      ctx.shadowBlur = 12;
+      ctx.fillText(score, W / 2, H * 0.10);
+      ctx.restore();
+
+      // High score
+      ctx.save();
+      ctx.font = `${Math.round(W * 0.033)}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = hsl(bgHue, 30, 65, 0.8);
+      ctx.fillText(`Best: ${highScore}`, W / 2, H * 0.10 + Math.round(W * 0.047));
+      ctx.restore();
+
+      // Combo
+      if (combo >= 3) {
+        const cf = Math.max(0, comboFlash);
+        ctx.save();
+        ctx.globalAlpha = 0.7 + cf * 0.3;
+        ctx.font = `bold ${Math.round(W * 0.042)}px 'Segoe UI', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = hsl(50, 90, 65);
+        ctx.shadowColor = hsl(50, 90, 65);
+        ctx.shadowBlur = 20 * cf;
+        ctx.fillText(`x${combo} COMBO`, W / 2, H * 0.16);
+        ctx.restore();
+      }
+
+      // Shadow health bars per lane
+      const barW = W * 0.06;
+      const barH = H * 0.12;
+      for (let l = 0; l < LANE_COUNT; l++) {
+        const bx = laneX(l, lanternY()) - barW / 2;
+        const by2 = lanternY() + LANTERN_R + 14;
+
+        // bg
+        ctx.fillStyle = hsl(270, 20, 15, 0.5);
+        ctx.beginPath();
+        ctx.roundRect(bx, by2, barW, barH, 3);
+        ctx.fill();
+
+        // fill
+        const frac = shadows[l] / SHADOW_MAX;
+        const barColor = frac > 0.8 ? hsl(310, 80, 55) : frac > 0.5 ? hsl(280, 60, 45) : hsl(270, 40, 30);
+        if (frac > 0) {
+          ctx.fillStyle = barColor;
+          ctx.beginPath();
+          ctx.roundRect(bx, by2 + barH * (1 - frac), barW, barH * frac, [0, 0, 3, 3]);
+          ctx.fill();
+        }
+      }
+    }
+
+    // --- OVERLAY: START ---
+    function drawStart() {
+      // Dark overlay
+      ctx.fillStyle = hsl(bgHue, 40, 5, 0.75);
+      ctx.fillRect(0, 0, W, H);
+
+      const cy = H * 0.38;
+      const titleSize = Math.round(W * 0.1);
+
+      // Title glow
+      ctx.save();
+      ctx.font = `900 ${titleSize}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.shadowColor = hsl(270, 80, 60);
+      ctx.shadowBlur = 40;
+      ctx.fillStyle = hsl(bgHue + 30, 70, 85);
+      ctx.fillText('DUSK', W / 2, cy);
+      ctx.fillStyle = hsl(bgHue - 20, 60, 75);
+      ctx.fillText('DRIFT', W / 2, cy + titleSize * 1.1);
+      ctx.restore();
+
+      // Subtitle
+      ctx.save();
+      ctx.font = `${Math.round(W * 0.038)}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = hsl(bgHue, 40, 70, 0.85);
+      ctx.fillText('Shadow Split', W / 2, cy + titleSize * 2.3);
+      ctx.restore();
+
+      // Challenge
+      if (challengeScore > 0) {
+        ctx.save();
+        ctx.font = `bold ${Math.round(W * 0.042)}px 'Segoe UI', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = hsl(50, 90, 65);
+        ctx.shadowColor = hsl(50, 90, 65);
+        ctx.shadowBlur = 16;
+        ctx.fillText(`Beat ${challengeScore}!`, W / 2, cy + titleSize * 3.0);
+        ctx.restore();
+      }
+
+      // Tap to start button
+      const btnY = H * 0.72;
+      const btnW = W * 0.56;
+      const btnH = 48;
+      drawButton(W / 2 - btnW / 2, btnY - btnH / 2, btnW, btnH, 'TAP TO START', hsl(280, 70, 45), hsl(60, 90, 70));
+
+      // Instructions
+      ctx.save();
+      ctx.font = `${Math.round(W * 0.032)}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = hsl(bgHue, 30, 60, 0.7);
+      ctx.fillText('Tap to cycle color • Match falling shards', W / 2, H * 0.83);
+      ctx.restore();
+
+      // High score
+      if (highScore > 0) {
+        ctx.save();
+        ctx.font = `${Math.round(W * 0.033)}px 'Segoe UI', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = hsl(50, 80, 65, 0.8);
+        ctx.fillText(`Best: ${highScore}`, W / 2, H * 0.88);
+        ctx.restore();
+      }
+    }
+
+    // --- OVERLAY: GAME OVER ---
+    function drawGameOver() {
+      const alpha = Math.min(1, gameOverAnimT * 2.5);
+      ctx.fillStyle = hsl(bgHue, 50, 5, 0.82 * alpha);
+      ctx.fillRect(0, 0, W, H);
+
+      const cy = H * 0.32;
+      const s1 = Math.round(W * 0.085);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = `900 ${s1}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.shadowColor = hsl(310, 80, 50);
+      ctx.shadowBlur = 40;
+      ctx.fillStyle = hsl(310, 70, 75);
+      ctx.fillText('SHADOW', W / 2, cy);
+      ctx.fillText('CONSUMED', W / 2, cy + s1 * 1.15);
+      ctx.restore();
+
+      if (alpha > 0.5) {
+        const a2 = (alpha - 0.5) * 2;
+        ctx.save();
+        ctx.globalAlpha = a2;
+        ctx.font = `bold ${Math.round(W * 0.072)}px 'Segoe UI', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = hsl(50, 90, 75);
+        ctx.shadowColor = hsl(50, 90, 65);
+        ctx.shadowBlur = 20;
+        ctx.fillText(score, W / 2, cy + s1 * 2.6);
+
+        ctx.font = `${Math.round(W * 0.033)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = hsl(bgHue, 30, 70, 0.8);
+        ctx.shadowBlur = 0;
+        ctx.fillText(`Best: ${highScore}`, W / 2, cy + s1 * 3.2);
+
+        if (challengeScore > 0) {
+          const beat = score > challengeScore;
+          ctx.font = `bold ${Math.round(W * 0.038)}px 'Segoe UI', sans-serif`;
+          ctx.fillStyle = beat ? hsl(120, 80, 60) : hsl(0, 70, 60);
+          ctx.fillText(beat ? `You beat ${challengeScore}!` : `Missed ${challengeScore}`, W / 2, cy + s1 * 3.8);
+        }
+
+        const btnY = H * 0.74;
+        const btnW = W * 0.5;
+        const btnH = 46;
+        drawButton(W / 2 - btnW / 2, btnY - btnH / 2, btnW, btnH, 'PLAY AGAIN', hsl(280, 70, 45), hsl(60, 90, 70));
+
+        ctx.restore();
+      }
+    }
+
+    function drawButton(x, y, w, h, label, bg, fg) {
+      const r = h / 2;
+      ctx.save();
+      ctx.shadowColor = bg;
+      ctx.shadowBlur = 20;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.font = `bold ${Math.round(h * 0.44)}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = fg;
+      ctx.fillText(label, x + w / 2, y + h / 2);
+      ctx.textBaseline = 'alphabetic';
+      ctx.restore();
+    }
+
+    // --- BACKGROUND ---
+    function drawBackground() {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, hsl(bgHue, 50, 6));
+      grad.addColorStop(0.5, hsl(bgHue - 10, 40, 9));
+      grad.addColorStop(1, hsl(bgHue + 10, 35, 7));
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Stars
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      for (let i = 0; i < 60; i++) {
+        // seeded stars using index as seed
+        const sx = ((i * 137.508) % 1) * W;
+        const sy = ((i * 97.333) % 1) * H * 0.5;
+        const sr = 0.5 + ((i * 53.1) % 1) * 1.2;
+        const sa = 0.4 + 0.6 * Math.sin(Date.now() * 0.001 + i);
+        ctx.globalAlpha = sa * 0.35;
+        ctx.fillStyle = hsl(bgHue + i * 3, 50, 80);
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // --- GAME LOGIC ---
+    function startGame() {
+      state = 'playing';
+      score = 0;
+      combo = 0;
+      lanternColor = 0;
+      shards = [];
+      particles = [];
+      shadows = [0, 0, 0];
+      elapsed = 0;
+      diffSpeed = 1;
+      spawnTimer = 0;
+      spawnInterval = 1.4;
+      shakeTime = 0;
+      shakeAmt = 0;
+      lightSweeps = [];
+      shadowSpreadTimer = 0;
+      gameOverAnimT = 0;
+      laneChokeAnim = [0, 0, 0];
+      comboFlash = 0;
+      shareBtn.style.display = 'none';
+    }
+
+    function endGame() {
+      if (state === 'gameover') return;
+      state = 'gameover';
+      shake(10, 0.55);
+      spawnMatchBurst(W / 2, H / 2, 'B', 40);
+      gameOverAnimT = 0;
+      shareBtn.style.display = 'block';
+    }
+
+    function cycleLantern() {
+      lanternColor = (lanternColor + 1) % 3;
+    }
+
+    // --- INPUT ---
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handleInput();
+    }, { passive: false });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        handleInput();
+      }
+    });
+
+    function isInButton(px, py, bx, by2, bw, bh) {
+      return px >= bx && px <= bx + bw && py >= by2 && py <= by2 + bh;
+    }
+
+    function handleInput() {
+      if (state === 'start') {
+        startGame();
+      } else if (state === 'playing') {
+        cycleLantern();
+      } else if (state === 'gameover') {
+        if (gameOverAnimT > 0.4) {
+          startGame();
+        }
+      }
+    }
+
+    // Share button
+    shareBtn.addEventListener('click', () => {
+      const url = `${location.origin}${location.pathname}?challenge=${score}`;
+      const text = `I scored ${score} in Dusk Drift! Can you beat me? ${url}`;
+      if (navigator.share) {
+        navigator.share({ title: 'Dusk Drift', text, url }).catch(() => {});
+      } else {
+        navigator.clipboard.writeText(text).then(() => {
+          shareBtn.textContent = 'Link Copied!';
+          setTimeout(() => { shareBtn.textContent = 'Share Score'; }, 2000);
+        }).catch(() => {
+          prompt('Copy this link:', url);
+        });
+      }
+    });
+
+    // --- MAIN LOOP ---
+    function update(dt) {
+      hueCycle += dt * 0.15;
+      bgHue = 260 + Math.sin(hueCycle) * 20;
+      comboFlash = Math.max(0, comboFlash - dt * 3);
+
+      updateShake(dt);
+
+      if (state !== 'playing') {
+        if (state === 'gameover') gameOverAnimT += dt;
+        updateParticles(dt);
+        return;
+      }
+
+      elapsed += dt;
+
+      // Difficulty ramp
+      diffSpeed = 1 + elapsed * 0.04;
+      spawnInterval = Math.max(0.45, 1.4 - elapsed * 0.018);
+
+      // Rush waves
+      if (elapsed > 25) {
+        spawnInterval = Math.max(0.30, spawnInterval - 0.08);
+      }
+
+      spawnTimer += dt;
+      if (spawnTimer >= spawnInterval) {
+        spawnTimer -= spawnInterval;
+        spawnWave();
+      }
+
+      updateShards(dt);
+      updateShadows(dt);
+      updateSweeps(dt);
+      updateParticles(dt);
+    }
+
+    function draw() {
+      ctx.save();
+      if (shakeOffX !== 0 || shakeOffY !== 0) {
+        ctx.translate(shakeOffX, shakeOffY);
+      }
+
+      drawBackground();
+      drawRail();
+      drawShadows();
+      drawSweeps();
+      drawShards();
+      drawParticles();
+      drawLantern();
+
+      if (state === 'playing' || state === 'gameover') {
+        drawHUD();
+      }
+
+      if (state === 'start') drawStart();
+      if (state === 'gameover') drawGameOver();
+
+      ctx.restore();
+    }
+
+    function loop(ts) {
+      const dt = Math.min((ts - lastFrameTime) / 1000, 0.05);
+      lastFrameTime = ts;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame((ts) => {
+      lastFrameTime = ts;
+      requestAnimationFrame(loop);
+    });
+
+  })();
+  </script>
+</body>
+</html>
